@@ -40,7 +40,8 @@
       23  extra input ports: 0 or 1 buttons 4-6 of players 1 and 2, if the board has the port (QSound boards: none),
           2 players 3 and 4, 3 player 3 only (QSound boards),
           4 the quiz boards: button 4 of players 1 and 2 on bits 7 and 15 of the players port, IN2 and IN3 at rest,
-          5 the steering wheel of Magical Pumpkin on bits 0 and 1 of the players port
+          5 the steering wheel of Magical Pumpkin on bits 0 and 1 of the players port,
+          6 the two dials of Forgotten Worlds (CPS1_dials)
    24-39  sizes of the four graphics ROM banks (32 bits each, low byte first), in 8 x 8 tiles
    40...  the ranges, 12 bytes each: kind (bit 0 objects, 1-3 scroll 1-3, 4 stars), bank, two unused bytes,
           first and last tile code (32 bits each, low byte first), in 8 x 8 tiles
@@ -51,7 +52,11 @@
  260,261  bytes from a player to the next
  262,263  a byte that is not zero when player 1 is in play
      264  [1:0] players (0: no camera), [7] the column is the one in the level: less the scroll of layer 2
- 265-271  reserved
+     265  [0] the CPS-B registers are at $8001C0-$8001FF (sf2ee, sf2ue) instead of $800140-$80017F
+          [1] the board of Pang! 3: the upper half of its program is encrypted, a settings EEPROM of 16-bit words at $80017A
+              (bytes 284-287 give its layout), no DIP switches
+          [2] the board of Ganbare! Marine Kun: a clock at the end of the work RAM, the raster interrupt of the CPS-B-21
+ 266-271  reserved
  The QSound board (xcfg, byte k at xcfg[8*(k-272) +: 8]):
      272  [0] the game has the QSound board (Z80 at 8 MHz with Kabuki, DL-1425, EEPROM) in place of the YM2151 and the MSM6295
           [1] its sample ROM is 4 MB (otherwise 2 MB)
@@ -83,6 +88,10 @@ module CPS1_config
 	output wire    [1:0] extra_inputs,   // byte 23, values 0-3
 	output wire          quiz_inputs,    // button 4 on the players port
 	output wire          wheel_inputs,   // steering wheel on the players port
+	output wire          dial_inputs,    // the two dials
+	output wire          cpsb_high,      // CPS-B registers at $8001C0
+	output wire          pang3,          // the board of Pang! 3
+	output wire          ganbare,        // the board of Ganbare! Marine Kun
 	output wire          tate            // vertical game
 );
 
@@ -104,6 +113,10 @@ module CPS1_config
 	assign cpu_12mhz    = (cfg[8*22 +: 8] == 8'd12);
 	assign quiz_inputs  = (cfg[8*23 +: 8] == 8'd4);
 	assign wheel_inputs = (cfg[8*23 +: 8] == 8'd5);
+	assign dial_inputs  = (cfg[8*23 +: 8] == 8'd6);
+	assign cpsb_high    = cfg[8*265];
+	assign pang3        = cfg[8*265 + 1];
+	assign ganbare      = cfg[8*265 + 2];
 	assign extra_inputs = (cfg[8*23 +: 8] <= 8'd3) ? cfg[8*23 +: 2] : 2'd0;
 	assign tate         = (cfg[8*256 +: 8] != 8'd0);
 

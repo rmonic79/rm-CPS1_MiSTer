@@ -27,7 +27,8 @@
     on by itself; only the next access, if it comes before the end of it, waits. `writing` tells the video that a write
     is still on its way: the palette copy that follows it must wait to see it.
     After a read, when the 68000 leaves the bus, the next word is read ahead and kept: programs read the video RAM in
-    sequence, and the word is then there at once. A write to the word kept drops it.
+    sequence, and the word is then there at once. The last word read is kept too: read again, it is there at once. A write
+    to a word kept drops it.
     Savestate: with the 68000 stopped the bus of the savestate reads or writes the 96K words through the same way.
 */
 module CPS1_vram_port #(parameter SS_IDX = -1)
@@ -67,9 +68,13 @@ module CPS1_vram_port #(parameter SS_IDX = -1)
 	reg [16:0] pf_addr;
 	reg [15:0] pf_data;
 	wire       pf_hit = pf_v && (pf_addr == addr);
+	reg        last_v;              // word is the last one read by the 68000, from last_addr, and still good
+	reg [16:0] last_addr;
+	wire       last_hit = last_v && (last_addr == addr);
+	wire       rd_in  = done & ~m_we & ~pf_run & ~ss_run;   // the word of this read is in: in `word` from the next clock
 
-	assign rdata   = rd_done ? word : pf_data;
-	assign busy    = (rd & ~rd_done & ~pf_hit) | (wr & ~wr_done);
+	assign rdata   = (rd_done | last_hit) ? word : pf_data;
+	assign busy    = (rd & ~rd_done & ~pf_hit & ~last_hit & ~rd_in) | (wr & ~wr_done);
 	assign writing = pend & m_we;
 	wire   ss_sel  = ssbus.access(SS_IDX);
 
@@ -85,6 +90,7 @@ module CPS1_vram_port #(parameter SS_IDX = -1)
 			pf_want <= 1'b0;
 			pf_run  <= 1'b0;
 			pf_v    <= 1'b0;
+			last_v  <= 1'b0;
 		end else begin
 			if (done) pend <= 1'b0;
 			if (!active) begin rd_done <= 1'b0; wr_done <= 1'b0; end
@@ -93,20 +99,26 @@ module CPS1_vram_port #(parameter SS_IDX = -1)
 			if (ss_sel) begin
 				pf_want <= 1'b0;
 				pf_v    <= 1'b0;
+				last_v  <= 1'b0;
 				if (!ss_run && !ss_rsp && !pend) begin
 					go <= 1'b1; pend <= 1'b1; ss_run <= 1'b1;
 					m_we <= ssbus.write; m_addr <= ssbus.addr[16:0]; m_wdata <= ssbus.data[15:0]; m_be <= 2'b11;
 				end
 			end else if (!pend) begin
-				if (rd && !rd_done && pf_hit) begin
+				if (rd && !rd_done && last_hit) begin
+					rd_done <= 1'b1;
+				end else if (rd && !rd_done && pf_hit) begin
 					word <= pf_data; rd_done <= 1'b1; pf_want <= 1'b1;
+					last_v <= 1'b1; last_addr <= addr;
 				end else if (rd && !rd_done) begin
+					last_v <= 1'b0; last_addr <= addr;
 					go <= 1'b1; pend <= 1'b1; m_we <= 1'b0; m_addr <= addr; m_be <= 2'b11;
 					pf_addr <= addr; pf_v <= 1'b0; pf_want <= 1'b1;
 				end else if (wr && !wr_done) begin
 					go <= 1'b1; pend <= 1'b1; m_we <= 1'b1; m_addr <= addr; m_wdata <= wdata; m_be <= be;
 					wr_done <= 1'b1;
 					if (pf_addr == addr) pf_v <= 1'b0;
+					if (last_addr == addr) last_v <= 1'b0;
 				end else if (pf_want && !active) begin
 					go <= 1'b1; pend <= 1'b1; m_we <= 1'b0; m_addr <= pf_addr + 17'd1; m_be <= 2'b11;
 					pf_addr <= pf_addr + 17'd1; pf_v <= 1'b0; pf_want <= 1'b0; pf_run <= 1'b1;
@@ -119,7 +131,7 @@ module CPS1_vram_port #(parameter SS_IDX = -1)
 				pf_v    <= 1'b1;
 			end else if (done && !m_we) begin
 				word <= m_rdata;
-				if (!ss_run) rd_done <= 1'b1;
+				if (!ss_run) begin rd_done <= 1'b1; last_v <= 1'b1; end
 			end
 			if (done && ss_run) begin ss_run <= 1'b0; ss_rsp <= 1'b1; end
 			if (ss_sel && ss_rsp) begin

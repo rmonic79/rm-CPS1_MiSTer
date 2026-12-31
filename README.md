@@ -1,10 +1,10 @@
 # rm-CPS1_MiSTer
 
-FPGA core for the **Capcom CPS1** boards — *CP System*, 1988 to 1996 — with
+FPGA core for the **Capcom CPS1** boards — *CP System*, 1988 to 2000 — with
 the QSound boards that players call **CPS1.5**, targeting the
 [MiSTer FPGA](https://github.com/MiSTer-devel) platform (Terasic DE10-Nano).
 
-**One RBF, 33 games, 145 sets**: from *Ghouls'n Ghosts* and *Final Fight* to
+**One RBF, 36 games, 163 sets**: from *Ghouls'n Ghosts* and *Final Fight* to
 *Street Fighter II*, and the five QSound games — *Warriors of Fate*, *Cadillacs
 and Dinosaurs*, *The Punisher*, *Saturday Night Slam Masters* and *Muscle Bomber
 Duo*. The QSound games are not a separate core because they are not a separate
@@ -13,7 +13,8 @@ the CPS1, and what changes is the sound board and the settings memory. The MRA
 tells the core which board to be, before the ROMs.
 
 The hardware is reimplemented in SystemVerilog from the MAME drivers
-(`capcom/cps1.cpp`, `capcom/cps1_v.cpp`).
+(`capcom/cps1.cpp`, `capcom/cps1_v.cpp`) and, for the pace of the processor, from
+the schematics of the A board and of the CPS-A.
 
 **The processors, the sound chips and the SDRAM controller are my own
 designs**: [rm68000](https://github.com/rmonic79/rm68000) for the 68000,
@@ -76,6 +77,7 @@ versions and revisions in `releases/_alternatives/`.
 
 | Game | Year | Type | Other sets |
 |---|---|---|---|
+| Forgotten Worlds | 1988 | horizontal shooter, with a dial | 9 |
 | Ghouls'n Ghosts | 1988 | platform | 3 |
 | Dynasty Wars | 1989 | action, on horseback | 3 |
 | Final Fight | 1989 | beat 'em up | 11 |
@@ -83,27 +85,29 @@ versions and revisions in `releases/_alternatives/`.
 | U.N. Squadron | 1989 | horizontal shooter | 2 |
 | Willow | 1989 | action platform | 3 |
 | 1941 - Counter Attack | 1990 | **vertical** shooter | 3 |
-| Carrier Air Wing | 1990 | horizontal shooter | 4 |
+| Carrier Air Wing | 1990 | horizontal shooter | 5 |
 | Magic Sword - Heroic Fantasy | 1990 | action platform | 3 |
 | Mega Twins | 1990 | platform | 1 |
 | Mercs | 1990 | run and gun, **vertical**, up to 3 players | 3 |
 | Nemo | 1990 | platform | 3 |
 | Captain Commando | 1991 | beat 'em up, up to 4 players | 4 |
 | Knights of the Round | 1991 | beat 'em up, up to 3 players | 3 |
-| Street Fighter II - The World Warrior | 1991 | fighting | 23 |
+| Street Fighter II - The World Warrior | 1991 | fighting | 25 |
 | The King of Dragons | 1991 | beat 'em up, up to 3 players | 5 |
 | Three Wonders | 1991 | three games in one | 3 |
 | Adventure Quiz Capcom World 2 | 1992 | quiz | 2 |
 | Quiz & Dragons - Capcom Quiz Game | 1992 | quiz | 1 |
-| Street Fighter II' - Champion Edition | 1992 | fighting | 8 |
+| Street Fighter II' - Champion Edition | 1992 | fighting | 9 |
 | Street Fighter II' - Hyper Fighting | 1992 | fighting | 2 |
 | Varth - Operation Thunderstorm | 1992 | **vertical** shooter | 4 |
 | Gulun.Pa! (prototype) | 1993 | puzzle | — |
 | Pnickies | 1994 | puzzle | — |
 | Pokonyan! Balloon | 1994 | children's game | — |
 | Mega Man - The Power Battle | 1995 | fighting | 2 |
+| Pang! 3 | 1995 | shoot the balloons, by Mitchell | 2 |
 | Quiz Tonosama no Yabou 2 | 1995 | quiz | — |
 | Magical Pumpkin - Puroland de Daibouken | 1996 | children's game | — |
+| Ganbare! Marine Kun | 2000 | medal game, shooting | — |
 
 ### CPS1.5 (QSound)
 
@@ -115,17 +119,29 @@ versions and revisions in `releases/_alternatives/`.
 | Saturday Night Slam Masters | 1993 | wrestling, up to 4 players | 2 |
 | Muscle Bomber Duo - Ultimate Team Battle | 1993 | wrestling, up to 4 players | 1 |
 
-**Coming with an update:** *Forgotten Worlds* (*Lost Worlds* in Japan), *Pang! 3*
-and *Ganbare! Marine Kun*, whose boards have hardware of their own.
-
 Not in this core: the bootlegs and the CPS Changer games.
 
 ## Status
 
-**Current version: 1.0** (December 2026).
+**Current version: 2.0** (December 2026).
 
 The games run with audio, inputs and savestates on real MiSTer hardware.
 Feedback is welcome.
+
+## What's new in 2.0
+
+- **The pace of the board.** In 1.0 the 68000 had more time than on the board, and
+  the games that time themselves on it ran too fast. Now every access takes the time
+  it takes there, and the CPS-A stops the processor when it should. The QSound board
+  has its own waits too. See [Compared with the real board](#compared-with-the-real-board).
+- **Three more games**: *Forgotten Worlds*, *Pang! 3* and *Ganbare! Marine Kun*, and
+  18 more sets in all. The dial of *Forgotten Worlds*, which turns the player, is on
+  two buttons or on a spinner.
+- **Sound.** The ADPCM samples go through the filter of the board, with a choice
+  between the two A boards. The QSound games play as loud as the others.
+- **Service is in the OSD**, no longer on a button of the pad.
+
+The options saved with 1.0 stay as they are.
 
 ## Features
 
@@ -146,8 +162,8 @@ Feedback is welcome.
 ### The video of the CPS1
 
 - The three scroll layers (8×8, 16×16 and 32×32 tiles) with row scroll, the
-  objects, the two star fields of *Strider*, the four priority masks and the
-  order of the layers of each CPS-B chip.
+  objects, the two star fields of *Forgotten Worlds* and *Strider*, the four
+  priority masks and the order of the layers of each CPS-B chip.
 - The configuration of the CPS-B and of the PAL of the graphics board is not in
   the bitstream: it comes from the MRA of each set.
 - One read port of the SDRAM per graphics client, with no arbiter in front.
@@ -170,8 +186,72 @@ Feedback is welcome.
 - **Refresh rate** at the original 59.6 Hz or at 60 Hz.
 - **48 MHz system clock**, with the CPUs, the sound chips and the pixel clock at
   the frequencies of the boards.
+- **The pace of the 68000 of the board**: its wait state on every access and its bus
+  taken by the CPS-A, line by line. The games slow down where the original does;
+  *Street Fighter II' Hyper Fighting*, which times itself on the processor time
+  left, shows it most. See [Compared with the real board](#compared-with-the-real-board).
 - Separate volumes for FM, ADPCM and QSound.
+- **The sound of the two A boards**: the ADPCM samples (voices, hits, drums) go
+  through the filter of the board, with its balance against the music. New board,
+  old board or neither, from the OSD.
 - Pause button on the pad, with the overlay or a Clean Pause.
+
+## Compared with the real board
+
+**The same test ROM ran on a real 12 MHz board and on this core: the 68000 is 0.011%
+away from the board on average, 0.020% at most.** As time, 0.011% is seven
+thousandths of a second in a minute. The figures of two real boards are about 0.06%
+apart.
+
+It matters because the games of the CPS1 run at the pace of their processor: the time
+each access takes, and the time the graphics chip takes away, decide how fast they go
+and where they slow down.
+
+The test, the *CPS1 Bus Test*, counts how many times the 68000 completes a small loop
+in one frame, averaged over 300 frames:
+
+| Loop | Board | Core | Difference |
+|---|---|---|---|
+| Plain instructions (NOP ROM) | 1865.47 | 1865.43 | -0.002% |
+| Program ROM (ROM READ) | 1022.31 | 1022.13 | -0.018% |
+| Palette copy (PAL DMA) | 1771.04 | 1770.97 | -0.004% |
+| Graphics (GFX RD VC0A) | 1018.33 | 1018.16 | -0.017% |
+| Jumps (JUMP MISS) | 7233.03 | 7234.45 | +0.020% |
+| Multiplications (MULT) | 833.72 | 833.76 | +0.005% |
+
+All the checks, in one place:
+
+| What | Against | Result |
+|---|---|---|
+| 68000 at 12 MHz, the six loops above | a real board, same ROM | 0.011% on average, 0.020% at most |
+| 68000 at 12 MHz, all the 37 loops | published figures of another board | 0.07% on average, 0.15% at most |
+| 68000 at 10 MHz, nine loops | published figures of a board | 0.020% on average, 0.060% at most |
+| When the CPS-A stops the 68000 | the schematics of the chip, in simulation | the same at every clock |
+| Z80 of the QSound board, two loops and the interrupt | a real board, same ROM | 0.002% at most |
+| Memory shared by the 68000 and the Z80, eight loops | published figures of a board | seven within 1%, one 2.6% |
+| Music of *Three Wonders* | a recording of a board | within 0.4 dB from 80 Hz to 10 kHz, same pitch |
+
+| | |
+|---|---|
+| ![CPS1 Bus Test, page 1](docs/timing/bus_test_1.png) | ![CPS1 Bus Test, page 2](docs/timing/bus_test_2.png) |
+| ![CPS1 Bus Test, page 3](docs/timing/bus_test_3.png) | ![CPS1 Bus Test, page 4](docs/timing/bus_test_4.png) |
+
+*The four pages of the test on the released core, 2.0. The BOARD column has the
+published figures of the second row of the table, not those of the board above.*
+
+The logic comes from the schematics, not from the test: nothing is slowed down to make
+a number come out. Only two delays are on no schematic and were set from measurements:
+47 ns on the way from the CPS-A to the 68000, and the wait for the memory shared with
+the Z80.
+
+What is still open:
+
+- six of the 37 loops have been read on the real board so far, and it is one board;
+- in the QSound games the notes may be up to 0.4% higher than on the board. A
+  recording of the real chip will tell.
+
+The method, all the figures and how to repeat the test are in
+[docs/timing_method.md](docs/timing_method.md).
 
 ## Controls
 
@@ -193,17 +273,37 @@ The button names and the default pad of each game come from its MRA.
 | 1941 | Shot, Loop | A, B |
 | Varth | Shot, Bomb | A, B |
 | Mercs | Fire, Mega Crush | A, B |
+| Ganbare! Marine Kun | Shot, Payout | A, B |
 | Gulun.Pa!, Pnickies | Rotate Left, Rotate Right | A, B |
+| Pang! 3 | Shot | A |
 | Pokonyan! Balloon | Spin, Throw, Button 3 | A, B, X |
+| Forgotten Worlds | Shot, Rotate Left, Rotate Right | A, L, R |
 | Magical Pumpkin | Kitty, Keroppi, Badtz-Maru; steering wheel on left and right | A, B, X |
 
-Start is on **Start**. Coin, Pause, Service and Test can be placed on any button
-from the OSD (*Define joystick buttons*). Service and Test are the two switches
-inside the cabinet; Mercs has no Test switch. Players 3 and 4 use the third and
-the fourth pad.
+Start is on **Start**. Coin and Pause can be placed on any button from the OSD
+(*Define joystick buttons*). Players 3 and 4 use the third and the fourth pad.
+
+The **service menu** of the game (screen, sound and input tests) is not on a
+button, where it is easy to press by mistake: *Service* in the OSD opens it, and
+*Reset* goes back to the game. *1941*, *Dynasty Wars*, *Final Fight*,
+*Ghouls'n Ghosts* and *Strider* do not open it that way: set *Game Mode* to
+**Test** in the DIP page, then reset. *Forgotten Worlds* has *Service Mode* there.
+
+In *Forgotten Worlds* the cabinet has a stick with a dial on top, which turns the
+player. Here two buttons turn it, a whole turn in about a second, and a **spinner**
+does too, one per player, together with the buttons. *Spinner Speed*, in the OSD of
+this game, sets how far a turn of the spinner goes. The spinner has been checked in
+simulation only, not with a real one: reports are welcome.
 
 *Magical Pumpkin* is a ride with a steering wheel: hold left or right to turn it,
-let go to stop.
+let go to stop. A spinner turns it too.
+
+*Ganbare! Marine Kun* is a medal game: a coin is a medal, left and right take aim, a
+shot costs a medal, and holding *Payout* gives back those you have. The hopper, the
+box that pays them, is simulated. With *Payout Setup* on Payout Mode, in the DIP page,
+the medals won are paid at once instead of being added to the credits. Its board has a
+memory with a battery and a clock; here nothing is kept, and at every start the game
+prepares the memory and sets the clock by itself.
 
 ## Settings of the CPS1.5 games
 
@@ -219,6 +319,8 @@ the program of the game expects. So:
 - change them in the OSD, then **reset**: the game starts with them;
 - the MiSTer remembers them, no file is saved for the EEPROM;
 - what is changed from the test menu of the game lasts until the next reset.
+
+*Pang! 3* is a CPS1 game with a settings EEPROM too, and works in the same way.
 
 ## OSD
 
@@ -237,9 +339,12 @@ the program of the game expects. So:
 | CRT Rotate Fit | Fusion, 480i, Cut |
 | CRT Rotate Camera | Fixed, Follow — with Cut |
 | CRT Rotate Cut Pos | 0, +1 … +36, −36 … −1 — with Cut |
-| DIP | the DIP switches of the game, or its settings on the CPS1.5 games |
+| Spinner Speed | 100%, 200%, 400%, 25%, 50% — Forgotten Worlds |
+| Service | opens the service menu of the game |
+| DIP | the DIP switches of the game, or its settings on the CPS1.5 games and *Pang! 3* |
 | FM volume / OKI ADPCM volume | 100%, 12%, 25%, 50%, 75%, 150%, 200%, Mute — CPS1 games |
-| QSound volume | the same values — CPS1.5 games |
+| ADPCM filter | New board, Old board, Off — CPS1 games |
+| QSound volume | the same values as the FM — CPS1.5 games |
 
 ## CRT Adjust
 
@@ -304,26 +409,28 @@ and *Flip 180* are not used.
 
 | | | |
 |---|---|---|
-| ![Ghouls'n Ghosts](docs/ghouls/gameplay.png) | ![Dynasty Wars](docs/dynwar/gameplay.png) | ![Final Fight](docs/ffight/gameplay.png) |
-| Ghouls'n Ghosts | Dynasty Wars | Final Fight |
-| ![Strider](docs/strider/gameplay.png) | ![U.N. Squadron](docs/unsquad/gameplay.png) | ![Willow](docs/willow/gameplay.png) |
-| Strider | U.N. Squadron | Willow |
-| ![1941 - Counter Attack](docs/1941/gameplay.png) | ![Carrier Air Wing](docs/cawing/gameplay.png) | ![Magic Sword - Heroic Fantasy](docs/msword/gameplay.png) |
-| 1941 - Counter Attack | Carrier Air Wing | Magic Sword - Heroic Fantasy |
-| ![Mega Twins](docs/mtwins/gameplay.png) | ![Mercs](docs/mercs/gameplay.png) | ![Nemo](docs/nemo/gameplay.png) |
-| Mega Twins | Mercs | Nemo |
-| ![Captain Commando](docs/captcomm/gameplay.png) | ![Knights of the Round](docs/knights/gameplay.png) | ![Street Fighter II - The World Warrior](docs/sf2/gameplay.png) |
-| Captain Commando | Knights of the Round | Street Fighter II - The World Warrior |
-| ![The King of Dragons](docs/kod/gameplay.png) | ![Three Wonders](docs/3wonders/gameplay.png) | ![Adventure Quiz Capcom World 2](docs/cworld2j/gameplay.png) |
-| The King of Dragons | Three Wonders | Adventure Quiz Capcom World 2 |
-| ![Quiz & Dragons - Capcom Quiz Game](docs/qad/gameplay.png) | ![Street Fighter II' - Champion Edition](docs/sf2ce/gameplay.png) | ![Street Fighter II' - Hyper Fighting](docs/sf2hf/gameplay.png) |
-| Quiz & Dragons - Capcom Quiz Game | Street Fighter II' - Champion Edition | Street Fighter II' - Hyper Fighting |
-| ![Varth - Operation Thunderstorm](docs/varth/gameplay.png) | ![Gulun.Pa!](docs/gulunpa/gameplay.png) | ![Pnickies](docs/pnickj/gameplay.png) |
-| Varth - Operation Thunderstorm | Gulun.Pa! | Pnickies |
-| ![Pokonyan! Balloon](docs/pokonyan/gameplay.png) | ![Mega Man - The Power Battle](docs/megaman/gameplay.png) | ![Quiz Tonosama no Yabou 2 - Zenkoku-ban](docs/qtono2j/gameplay.png) |
-| Pokonyan! Balloon | Mega Man - The Power Battle | Quiz Tonosama no Yabou 2 - Zenkoku-ban |
-| ![Magical Pumpkin - Puroland de Daibouken](docs/mpumpkin/gameplay.png) |  |  |
-| Magical Pumpkin - Puroland de Daibouken |  |  |
+| ![Forgotten Worlds](docs/forgottn/gameplay.png) | ![Ghouls'n Ghosts](docs/ghouls/gameplay.png) | ![Dynasty Wars](docs/dynwar/gameplay.png) |
+| Forgotten Worlds | Ghouls'n Ghosts | Dynasty Wars |
+| ![Final Fight](docs/ffight/gameplay.png) | ![Strider](docs/strider/gameplay.png) | ![U.N. Squadron](docs/unsquad/gameplay.png) |
+| Final Fight | Strider | U.N. Squadron |
+| ![Willow](docs/willow/gameplay.png) | ![1941 - Counter Attack](docs/1941/gameplay.png) | ![Carrier Air Wing](docs/cawing/gameplay.png) |
+| Willow | 1941 - Counter Attack | Carrier Air Wing |
+| ![Magic Sword - Heroic Fantasy](docs/msword/gameplay.png) | ![Mega Twins](docs/mtwins/gameplay.png) | ![Mercs](docs/mercs/gameplay.png) |
+| Magic Sword - Heroic Fantasy | Mega Twins | Mercs |
+| ![Nemo](docs/nemo/gameplay.png) | ![Captain Commando](docs/captcomm/gameplay.png) | ![Knights of the Round](docs/knights/gameplay.png) |
+| Nemo | Captain Commando | Knights of the Round |
+| ![Street Fighter II - The World Warrior](docs/sf2/gameplay.png) | ![The King of Dragons](docs/kod/gameplay.png) | ![Three Wonders](docs/3wonders/gameplay.png) |
+| Street Fighter II - The World Warrior | The King of Dragons | Three Wonders |
+| ![Adventure Quiz Capcom World 2](docs/cworld2j/gameplay.png) | ![Quiz & Dragons - Capcom Quiz Game](docs/qad/gameplay.png) | ![Street Fighter II' - Champion Edition](docs/sf2ce/gameplay.png) |
+| Adventure Quiz Capcom World 2 | Quiz & Dragons - Capcom Quiz Game | Street Fighter II' - Champion Edition |
+| ![Street Fighter II' - Hyper Fighting](docs/sf2hf/gameplay.png) | ![Varth - Operation Thunderstorm](docs/varth/gameplay.png) | ![Gulun.Pa!](docs/gulunpa/gameplay.png) |
+| Street Fighter II' - Hyper Fighting | Varth - Operation Thunderstorm | Gulun.Pa! |
+| ![Pnickies](docs/pnickj/gameplay.png) | ![Pokonyan! Balloon](docs/pokonyan/gameplay.png) | ![Mega Man - The Power Battle](docs/megaman/gameplay.png) |
+| Pnickies | Pokonyan! Balloon | Mega Man - The Power Battle |
+| ![Pang! 3](docs/pang3/gameplay.png) | ![Quiz Tonosama no Yabou 2 - Zenkoku-ban](docs/qtono2j/gameplay.png) | ![Magical Pumpkin - Puroland de Daibouken](docs/mpumpkin/gameplay.png) |
+| Pang! 3 | Quiz Tonosama no Yabou 2 - Zenkoku-ban | Magical Pumpkin - Puroland de Daibouken |
+| ![Ganbare! Marine Kun](docs/ganbare/gameplay.png) |  |  |
+| Ganbare! Marine Kun |  |  |
 
 ### CPS1.5 (QSound)
 
@@ -397,7 +504,7 @@ other `rm` cores: the MRA files go to `_Arcade/_rmCores/`, the cores to
 
 ### Manually
 
-The [releases/](releases/) folder contains the 33 parent MRAs; the other sets are
+The [releases/](releases/) folder contains the 36 parent MRAs; the other sets are
 in [releases/_alternatives/](releases/_alternatives/), one `_rm <Game>` folder per
 game. `rmCPS1_YYYYMMDD.rbf` is the prebuilt bitstream.
 
@@ -436,7 +543,7 @@ rm-CPS1_MiSTer/
 │   └── pll/                 Clock PLL
 ├── sys/                     MiSTer framework, with the CRT geometry modules
 ├── logo/                    Pause overlay assets (font, logo, supporter list)
-├── docs/                    The boards, screenshots
+├── docs/                    The boards, how the timing is checked, screenshots
 ├── releases/                Parent MRAs, other sets in _alternatives/
 ├── rmCPS1.qpf               Quartus project
 ├── rmCPS1.qsf               Quartus assignments
@@ -461,6 +568,17 @@ rm-CPS1_MiSTer/
 - **Andrea Bogazzi** ([@asturur](https://github.com/asturur)) for help with the
   CRT Adjust module, and for the Power Spikes core, on which CRT Rotate with
   the graphics in SDRAM was first built.
+- **Giovanni** of **RetroG** for the CPS1 and QSound test ROMs, and for running them
+  on a real board: the pace of the processors is checked against those numbers.
+- **Loic Petit** for the schematics of the CPS-A, drawn from its die: when the
+  chip stops the 68000 comes from there.
+- **Tommy McLeroy** for the published timings of a QSound board
+  ([cps2recomp](https://github.com/tmcleroy/cps2recomp)).
+- **Artemio Urbina** for the recordings of two CPS1 boards, which gave the
+  balance and the filter of the ADPCM samples.
+- **Arcades Motionflux** for the
+  [video of a repaired *Three Wonders* board](https://www.youtube.com/watch?v=g0bqv7w2gfI):
+  its sound confirmed that filter, and completed it.
 
 Full list in [AUTHORS.md](AUTHORS.md).
 
@@ -486,5 +604,5 @@ The core as a whole is distributed under **GNU GPL v3 or later** (see
 license, listed in [AUTHORS.md](AUTHORS.md). Original ROM data is not included;
 users must provide their own legally obtained copies.
 
-Original arcade hardware and games © Capcom, 1988-1996. Characters and titles
-belong to their respective owners.
+Original arcade hardware and games © Capcom, 1988-2000; *Pang! 3* is by Mitchell.
+Characters and titles belong to their respective owners.

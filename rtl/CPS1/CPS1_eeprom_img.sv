@@ -20,7 +20,7 @@
 
 */
 
-/*  The image of the settings EEPROM of the QSound games, written into CPS1_eeprom at every reset.
+/*  The image of the settings EEPROM of the QSound games and of Pang! 3, written into CPS1_eeprom at every reset.
 
     Each game keeps in its 68000 program a block of 128 bytes that it copies into the EEPROM when the EEPROM does not hold its
     marks (a blank EEPROM), and again when the test menu saves the settings. The image is that block, taken from the program
@@ -41,6 +41,9 @@
       Slam Masters,        coin 3-0, continue 4, flip 5, demo sound 6, sound 7, cabinet 9-8, chuter 10, difficulty 13-11,
       Muscle Bomber Duo    join in 14, game mode 15                   -> bit fields of bytes $06-$08, $09 the copy of the sound
                            choice, $0A and $0B zero; Muscle Bomber Duo has the 64 bytes twice
+      Pang! 3              coin 3-0, level 6-4, extend 8-7, lives 10-9, free play 11, flip 12, demo sound 13, continue 14
+                           -> bit fields of bytes $10-$12 (coin 8, 2 coins to start and 1 to continue: with continue on, as
+                           the menu sets it); 64 bytes twice, the second time too from the one block the program has
     A field value past the last entry of its menu reads as the first entry.
 */
 module CPS1_eeprom_img
@@ -57,7 +60,7 @@ module CPS1_eeprom_img
 	output reg     [7:0] data           // the byte of the addr of the clock before
 );
 
-	localparam [2:0] F_NONE = 3'd0, F_WOF = 3'd1, F_DINO = 3'd2, F_PUN = 3'd3, F_SLAM = 3'd4, F_MBD = 3'd5;
+	localparam [2:0] F_NONE = 3'd0, F_WOF = 3'd1, F_DINO = 3'd2, F_PUN = 3'd3, F_SLAM = 3'd4, F_MBD = 3'd5, F_PANG = 3'd6;
 	wire  [2:0] fam = xcfg[8*12 +: 3];
 	wire [23:0] blk = xcfg[8*13 +: 24];
 
@@ -145,11 +148,17 @@ module CPS1_eeprom_img
 					default: val = 8'h00;
 				endcase
 			end
+			F_PANG: case (addr[5:0])
+				6'h10:   val = (coin9 == 4'd8) ? 8'h40 : {5'd0, coin9[2:0]};
+				6'h11:   val = {3'd0, dsw[8:7], dsw[6:4]};
+				6'h12:   val = {1'b0, dsw[14] | (coin9 == 4'd8), dsw[13], dsw[12], 1'b0, dsw[11], dsw[10:9]};
+				default: ovr = 1'b0;
+			endcase
 			default: ovr = 1'b0;
 		endcase
 	end
 
-	wire [15:0] w = dflt[addr[6:1]];
+	wire [15:0] w = dflt[{addr[6] & (fam != F_PANG), addr[5:1]}];
 	always @(posedge clk)
 		data <= (fam == F_NONE) ? 8'hFF : ovr ? val : addr[0] ? w[15:8] : w[7:0];
 

@@ -97,6 +97,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_qsound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_eeprom.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_eeprom_img.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_audio.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_mixer.sv
 # --- Our own Yamaha FM (rmYM2151 = YM2151 with the internal reset; rmYamahaFM 1.1, rmYM2149 from rmYamahaSSG_PSG 1.2): the package first
 set_global_assignment -name SEARCH_PATH rtl/rmYM2203
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rmYM2203/rmYM2203_pkg.sv
@@ -286,6 +287,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/rmSdram/sdrc_mister.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/sdram_bridge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/cpu68000_bridge.sv
 # Game top: 68000 at 10 or 12 MHz, CPS1 memory map, the board of the game from the MRA
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_dials.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_m48t35.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_bus_request.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_qsound_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_main_top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_cpu_node.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPS1/CPS1_maincpu_map.sv

@@ -32,9 +32,15 @@ module CPS1_cpu_node
 	input  wire  [6:0] clk_num,
 	input  wire  [7:0] clk_den,
 	input  wire  [2:0] ipl_n,
+	input  wire        br_n,         // bus arbitration with the CPS-A
+	input  wire        bgack_n,
+	output wire        bg_n,
+	input  wire        slip,         // one clock lost (CPS1_bus_request)
+	output wire  [4:0] late,         // clocks it is behind the board (cpu68000_bridge)
 	input  wire [15:0] bus_din,
 	input  wire        bus_cs,
 	input  wire        bus_busy,
+	input  wire        bus_own_wait, // no wait state of the A board on this cycle
 	output wire [23:0] bus_addr,
 	output wire        bus_asn,
 	output wire        bus_rnw,      // read access in progress
@@ -59,8 +65,14 @@ cpu68000_bridge u_bridge (
 	.bus_rdata(bus_din),
 	.bus_cs   (bus_cs),
 	.bus_busy (bus_busy),
+	.bus_own_wait(bus_own_wait),
 	.pause_n  (halt_n),
 	.irq_level(~ipl_n),
+	.br_n     (br_n),
+	.bgack_n  (bgack_n),
+	.bg_n     (bg_n),
+	.slip     (slip),
+	.late     (late),
 	.bus_addr (bus_addr),
 	.bus_rd   (bus_rnw),
 	.bus_wdata(bus_dout),

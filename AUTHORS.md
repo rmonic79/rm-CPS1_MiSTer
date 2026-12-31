@@ -52,6 +52,17 @@ as a whole is distributed under **GNU GPL v3 or later**.
   like the others: it is loaded from the user's `qsound.zip` and is not in the
   bitstream.
 - **MAME project** — [mamedev/mame](https://github.com/mamedev/mame).
+- **Capcom** — the schematics of the CPS A board (88617A), printed for *Forgotten
+  Worlds*: the wait state of the 68000 and the logic of its bus arbitration.
+- **Tommy McLeroy** — [cps2recomp](https://github.com/tmcleroy/cps2recomp), the
+  table of timings of a *Cadillacs and Dinosaurs* board used for the delays of
+  `rtl/CPS1/CPS1_qsound_bus.sv`; no code is taken from it.
+- **CPS1 Bus Test** — the test ROM, run on a real CPS1 board, against which the
+  pace of the 68000 is checked.
+- **Loic Petit** — [cps2-reverse](https://gitlab.com/loic.petit/cps2-reverse), the
+  reverse engineering of the CPS custom chips. The lines and the lengths of the bus
+  requests of the CPS-A (`rtl/CPS1/CPS1_bus_request.sv`) come from its description
+  and schematics of the DL-0311; no code is taken from it.
 
 These modules follow the behaviour of the MAME source files listed here, which
 are under the BSD 3-Clause license:
@@ -62,6 +73,8 @@ are under the BSD 3-Clause license:
 | `rtl/CPS1/CPS1_kabuki.sv` | `capcom/kabuki.cpp` | Nicola Salmoria |
 | `rtl/rmDSP16A/rmDSP16A.sv` | `devices/cpu/dsp16/` | Vas Crabb |
 | `rtl/CPS1/CPS1_qsound.sv` | `devices/sound/qsound.cpp` | Vas Crabb |
+| `rtl/CPS1/CPS1_dials.sv` | `devices/machine/upd4701.cpp` | smf, AJR |
+| `rtl/CPS1/CPS1_m48t35.sv` | `devices/machine/timekpr.cpp` | Aaron Giles, smf |
 | `rtl/CPS1/CPS1_eeprom.sv` | `devices/machine/eepromser.cpp`, `eeprom.cpp` | Aaron Giles |
 
 > Redistribution and use in source and binary forms, with or without

@@ -84,6 +84,8 @@ module CPS1_audio #(
 
 	// The QSound board
 	input  wire        qsound,
+	input  wire        busreq_n,           // the 68000 wants the memory shared with the Z80 (CPS1_qsound_bus)
+	output wire        busack_n,
 	input  wire [31:0] kb_swap_key1,
 	input  wire [31:0] kb_swap_key2,
 	input  wire [15:0] kb_addr_key,
@@ -105,6 +107,7 @@ module CPS1_audio #(
 	input  wire  [5:0] fm_vol_q44,
 	input  wire  [5:0] oki_vol_q44,
 	input  wire  [5:0] qs_vol_q44,
+	input  wire  [1:0] oki_board,          // whose filter on the MSM6295 (CPS1_mixer): 0 new board, 1 old board, 2 none
 
 	// Audio output, signed 16 bits: the same on the two sides, the two channels of the QSound board
 	output reg signed [15:0] audio_l,
@@ -199,6 +202,14 @@ module CPS1_audio #(
 	wire  [7:0] z80_dout;
 	reg   [7:0] z80_din;
 	wire        z80_mreq_n, z80_iorq_n, z80_rd_n, z80_wr_n, z80_m1_n;
+
+	// QSound: one wait state in every opcode fetch. The loops measured on a board come out only with it: the idle loop of the
+	// sound program lasts 44 clocks, not 40. WAIT is low until the end of T2: the sample in the wait state finds it high.
+	reg  [1:0] m1_t;
+	always @(posedge clk)
+		if (reset | z80_m1_n)              m1_t <= 2'd0;
+		else if (cen_t && (m1_t != 2'd2))  m1_t <= m1_t + 2'd1;
+	wire z80_wait_n = ~(qsound & ~z80_m1_n & (m1_t != 2'd2));
 
 	wire rom_cs = ~z80_mreq_n && (z80_addr[15:14] != 2'b11);        // $0000-$BFFF
 	wire ram_cs = ~z80_mreq_n && (z80_addr[15:11] == 5'b11010) && !qsound;   // $D000-$D7FF
@@ -563,9 +574,9 @@ module CPS1_audio #(
 		.rfsh_n   (),
 		.m1_n     (z80_m1_n),
 		.halt_n   (),
-		.wait_n   (1'b1),
-		.busreq_n (1'b1),
-		.busack_n (),
+		.wait_n   (z80_wait_n),
+		.busreq_n (busreq_n | ~qsound),
+		.busack_n (busack_n),
 		.int_n    (qsound ? ~q_irq : ym_irq_n),
 		.nmi_n    (1'b1),
 		.ss_load  (z80_ss_load),
@@ -574,44 +585,34 @@ module CPS1_audio #(
 	);
 
 	// ─── Mixer ───────────────────────────────────────────────────────────────
-	// mono = (35 x (left + right) + 30 x 16 x MSM6295) / 100: the MSM6295 has 12 bits per voice, the YM2151 16.
-	// Each term goes through its OSD volume (Q4.4) first. The division by 100 is x 5243 / 2^19.
-	// One step per clock: the sound changes every several hundred clocks, the delay does not matter.
-	reg signed [16:0] ym_sum;
-	reg signed [23:0] fm_term, oki_term;
-	reg signed [30:0] fm_v, oki_v;
-	reg signed [27:0] mix_sum;
-	reg signed [41:0] mix_div;
-	always @(posedge clk) begin
-		ym_sum   <= $signed({ym_left[15],  ym_left})  + $signed({ym_right[15], ym_right});
-		fm_term  <= ym_sum * 24'sd35;
-		oki_term <= oki_sound * 24'sd480;
-		fm_v     <= fm_term  * $signed({1'b0, fm_vol_q44});
-		oki_v    <= oki_term * $signed({1'b0, oki_vol_q44});
-		mix_sum  <= $signed(fm_v[30:4]) + $signed(oki_v[30:4]);
-		mix_div  <= mix_sum * 42'sd5243;
-	end
-	wire signed [22:0] mix = mix_div[41:19];
+	wire signed [15:0] mono;
+	CPS1_mixer u_mixer (
+		.clk(clk), .reset(reset), .ym_left(ym_left), .ym_right(ym_right), .oki(oki_sound), .board(oki_board),
+		.fm_vol(fm_vol_q44), .oki_vol(oki_vol_q44), .mono(mono)
+	);
 
-	// QSound: each channel through its OSD volume (Q4.4)
-	reg signed [22:0] qs_l_v, qs_r_v;
+	// QSound: each channel through its OSD volume (Q4.4). The DL-1425 keeps room for its 16 voices and plays 5.2 dB below the CPS1
+	// games (the median of fifteen, in their loud parts, against Cadillacs and Dinosaurs): x 29/16 puts it level with them.
+	reg         [10:0] qs_gain;            // Q3.8
+	reg  signed [27:0] qs_l_v, qs_r_v;
 	always @(posedge clk) begin
-		qs_l_v <= qs_left  * $signed({1'b0, qs_vol_q44});
-		qs_r_v <= qs_right * $signed({1'b0, qs_vol_q44});
+		qs_gain <= qs_vol_q44 * 5'd29;
+		qs_l_v  <= qs_left  * $signed({1'b0, qs_gain});
+		qs_r_v  <= qs_right * $signed({1'b0, qs_gain});
 	end
-	wire signed [18:0] qs_l = qs_l_v[22:4];
-	wire signed [18:0] qs_r = qs_r_v[22:4];
+	wire signed [19:0] qs_l = qs_l_v[27:8];
+	wire signed [19:0] qs_r = qs_r_v[27:8];
 
 	always @(posedge clk) begin
 		if (reset) begin
 			audio_l <= 16'sd0;
 			audio_r <= 16'sd0;
 		end else if (qsound) begin
-			audio_l <= (qs_l > 19'sd32767) ? 16'sh7FFF : (qs_l < -19'sd32768) ? 16'sh8000 : qs_l[15:0];
-			audio_r <= (qs_r > 19'sd32767) ? 16'sh7FFF : (qs_r < -19'sd32768) ? 16'sh8000 : qs_r[15:0];
+			audio_l <= (qs_l > 20'sd32767) ? 16'sh7FFF : (qs_l < -20'sd32768) ? 16'sh8000 : qs_l[15:0];
+			audio_r <= (qs_r > 20'sd32767) ? 16'sh7FFF : (qs_r < -20'sd32768) ? 16'sh8000 : qs_r[15:0];
 		end else begin
-			audio_l <= (mix > 23'sd32767) ? 16'sh7FFF : (mix < -23'sd32768) ? 16'sh8000 : mix[15:0];
-			audio_r <= (mix > 23'sd32767) ? 16'sh7FFF : (mix < -23'sd32768) ? 16'sh8000 : mix[15:0];
+			audio_l <= mono;
+			audio_r <= mono;
 		end
 	end
 

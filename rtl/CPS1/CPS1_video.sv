@@ -261,7 +261,7 @@ module CPS1_video
 	// ── stars ────────────────────────────────────────────────────────────────
 	wire        star_v;
 	wire [11:0] star;
-	wire  [1:0] star_en = {2{cfg[8*257]}} & {|(layer_control[7:0] & cfg[8*16 +: 8]), |(layer_control[7:0] & cfg[8*17 +: 8])};
+	wire  [1:0] star_en = {2{cfg[8*257]}} & {|(layer_control[7:0] & cfg[8*17 +: 8]), |(layer_control[7:0] & cfg[8*16 +: 8])};
 	CPS1_stars u_stars (
 		.clk(clk), .reset(reset), .start(start), .bank(wr_half), .en(star_en), .rom_high(cfg[8*257 + 1]), .line(line10[8:0]),
 		.x1(`CPSA(STARS1_X)), .y1(`CPSA(STARS1_Y)), .x2(`CPSA(STARS2_X)), .y2(`CPSA(STARS2_Y)),

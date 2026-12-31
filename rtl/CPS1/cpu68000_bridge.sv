@@ -23,8 +23,9 @@
 // cpu68000_bridge — the MC68000 (rm68000: m68k_cpu_dt_si, processor + DTACK generator in one module) on the
 // synchronous bus of the core. The address strobe, data strobes and R/W of the processor become the read strobe and
 // the address/data of the core; the interrupt acknowledge is recognised from FC = 111 (autovector: VPAn low in the
-// IACK cycle). The CPU phases and DTACK are produced inside m68k_cpu_dt_si from the divider clk_num/clk_den, with the
-// recovery of the cycles lost while the memory is busy (bus_cs / bus_busy); the pause (pause_n) is registered there.
+// IACK cycle). The CPU phases and DTACK are produced inside m68k_cpu_dt_si from the divider clk_num/clk_den; the pace of
+// the bus cycles (the wait state of the board, the time of a late memory) is made here, on that divider, so its own recovery
+// is off (RECOVERY = 0). The pause (pause_n) is registered inside.
 // The external-savestate pins of rm68000 are tied off (SS_EXT = 0). Instantiated by CPS1_cpu_node.
 
 module cpu68000_bridge
@@ -36,8 +37,11 @@ module cpu68000_bridge
 	input  wire [15:0] bus_rdata,
 	input  wire        bus_cs,       // the memory map answers this access
 	input  wire        bus_busy,     // memory busy: holds back DTACK
+	input  wire        bus_own_wait, // the board answers this cycle in its own time: no wait state, and its delay is not made up for
 	input  wire        pause_n,      // 1 = the processor runs
 	input  wire  [2:0] irq_level,
+	input  wire        br_n,         // the CPS-A asks for the bus (CPS1_bus_request)
+	input  wire        bgack_n,      // and has it
 
 	output wire [23:0] bus_addr,
 	output wire        bus_rd,       // read access in progress (not an interrupt acknowledge)
@@ -46,6 +50,9 @@ module cpu68000_bridge
 	output wire  [1:0] bus_dsn,      // {UDSn, LDSn} of the processor
 	output wire  [2:0] fc,           // function code
 	output wire        iack,
+	output wire        bg_n,         // bus granted, from the end of the cycle in course
+	input  wire        slip,         // the processor loses one clock (CPS1_bus_request)
+	output wire  [4:0] late,         // clocks the processor is behind the board, still to be made up for
 	output wire        cenb          // phi2 enable of the processor after the pause gate (savestate: hidden sample of level 7)
 );
 
@@ -62,60 +69,74 @@ assign bus_addr = {c_addr, 1'b0};
 assign bus_asn  = c_as_n;
 assign bus_dsn  = {c_uds_n, c_lds_n};
 
-// Pace of the writes. A write lowers its data strobes at S4 and samples DTACK one phase later, at S5. DTACK is
-// registered and needs 3 clocks from there: with a phase of 2 clocks (every phase of a 12 MHz processor at 48 MHz, part
-// of them at 10 MHz) the first sample misses it and the processor takes one wait state (rm68000 docs/clock-dtack.md,
-// 4.4). The generator gives back the pulses lost in a wait only if the memory is declared busy while they go by (rules
-// R2 and R3), so the bus is declared busy here from the sample that failed to the S4 pulse that repeats it: the wait
-// is counted whole and recovered as soon as the bus is free, and the processor keeps its nominal pace.
-// The end is taken from the pulse before the pause gate: a pause in the middle must not go on counting.
-wire c_cen_raw, c_cenb_raw, c_dtack_n;
-wire wr_cycle = bus_req & ~c_rw & ~iack_cycle;
-wire wr_miss  = wr_cycle & cenb & c_dtack_n;
-reg  wr_hold  = 1'b0;
-always @(posedge clk) begin
-	if (reset)                      wr_hold <= 1'b0;
-	else if (wr_miss)               wr_hold <= 1'b1;
-	else if (c_cen_raw | ~wr_cycle) wr_hold <= 1'b0;
-end
-wire wr_wait = wr_miss | wr_hold;
-
-// Pace of the reads. While a read waits for a late memory the generator counts as lost also its S3 and S4 pulses, which
-// would have gone by anyway (rm68000 docs/clock-dtack.md, 4.5): given back, they would make the processor run ahead.
-//  - A memory that is ready in the clock after the strobes (block RAM, registers, a hit of the cache) is busy only in the
-//    clock of the strobes, which the generator does not count (the cycle is not active yet): nothing is counted.
-//  - A read that is late keeps the bus busy, once the word is there, until the clock of the next DTACK sample, and lets it
-//    go in that clock: that sample still fails, but is not counted, and its wait state (two pulses) pays for the two.
+// The memory as the DTACK generator sees it: busy until the word is there. A read is busy in the clock of its strobes, too (the
+// block RAM and the registers answer in the next one); a memory may say its word is there for one clock only.
+wire c_cen, c_dtack_n;
 wire rd_cycle = bus_req & c_rw & ~iack_cycle;
 wire mem_wait = bus_cs & bus_busy;
-reg  rd_act, rd_late, rd_got, rd_free;
-wire rd_ok   = rd_act & ~mem_wait;                               // the word is there (it may be said for one clock only)
-wire rd_go   = rd_late & (rd_ok | rd_got) & c_cenb_raw;
+reg  rd_act, rd_got;
+wire rd_ok    = rd_act & ~mem_wait;
 always @(posedge clk) begin
 	rd_act <= rd_cycle & ~reset;
-	if (reset | ~rd_cycle) begin
-		rd_late <= 1'b0; rd_got <= 1'b0; rd_free <= 1'b0;
-	end else if (rd_act) begin
-		if (mem_wait & ~rd_got) rd_late <= 1'b1;
-		if (rd_ok)              rd_got  <= 1'b1;
-		if (rd_go)              rd_free <= 1'b1;
+	if (reset | ~rd_cycle) rd_got <= 1'b0;
+	else if (rd_ok)        rd_got <= 1'b1;
+end
+wire dt_busy = rd_cycle ? ~(rd_ok | rd_got) : mem_wait;
+
+// The pace of the bus cycles. On the board every bus cycle has one wait state: two flip-flops on the clock of the processor,
+// cleared while AS is high, give DTACK (sheet 1 of the schematics of the A board, 88617A; line /ONE WAIT of its PAL). The two
+// halves of a read-modify-write are under one AS and wait once; the interrupt acknowledge is ended by VPA and does not wait.
+// Here the wait is a stop of the divider between S4 and the phase that samples DTACK: 4 clocks at 12 MHz, 4.8 at 10 MHz (5, 5,
+// 5, 5, 4), and longer if DTACK is not there yet. `owed` counts the clocks a cycle has stood still beyond its wait state; the
+// next cycles stand still that much less. So a late memory costs nothing as long as the wait states that follow can pay for it.
+reg              started;                 // S4 of this bus cycle has gone by
+reg              waiting;                 // the divider stands still
+reg  signed [9:0] owed;
+reg        [2:0] fifth;
+wire             cyc    = ~c_as_n & ~iack_cycle;
+wire             s4     = cyc & c_cen & ~started;             // first phi1 with AS low
+wire             paced  = ~bus_own_wait;                      // the others wait on DTACK like a 68000 does, clock by clock
+wire             strobe = ~c_uds_n | ~c_lds_n;
+wire             half2  = cyc & started & ~waiting & strobe & c_dtack_n;   // the write of a read-modify-write
+wire             at_12mhz = (clk_num == 7'd6);
+wire       [2:0] state_len = (at_12mhz | (fifth == 3'd4)) ? 3'd4 : 3'd5;
+wire signed [9:0] owed_now = (s4 & paced) ? owed - $signed({7'd0, state_len}) : owed;
+// DTACK is waited for only with a data strobe: a write lowers it at S4, a cycle stopped by an address error never does
+reg              s4_d;
+wire             stand  = paced & (s4 | waiting | half2) & (owed_now[9] | (c_dtack_n & (strobe | s4 | s4_d)));
+always @(posedge clk) begin
+	if (reset) begin
+		started <= 1'b0;
+		waiting <= 1'b0;
+		s4_d    <= 1'b0;
+		owed    <= 10'sd0;
+		fifth   <= 3'd0;
+	end else begin
+		started <= cyc & (started | s4);
+		waiting <= cyc & (s4 | waiting) & stand;
+		s4_d    <= s4;
+		if (s4 & paced) fifth <= (fifth == 3'd4) ? 3'd0 : fifth + 3'd1;
+		owed    <= (stand && (owed_now != 10'sd511)) ? owed_now + 10'sd1 : owed_now;
 	end
 end
-wire rd_wait = rd_cycle & (~rd_act ? 1'b1 : rd_late ? ~(rd_free | rd_go) : ~(rd_ok | rd_got));
-// what the generator sees: the writes as the memory says plus their own wait, the reads as shaped above
-wire dt_busy = rd_cycle ? rd_wait : (mem_wait | wr_wait);
+reg        slip_q;                       // still to be lost: not while the divider stands still already
+always @(posedge clk) slip_q <= ~reset & (slip | (slip_q & stand));
+wire [6:0] gen_num = (stand | slip_q) ? 7'd0 : clk_num;
 
-m68k_cpu_dt_si #(.W(8), .RECOVERY(1), .RST_REG(1'b1), .SS_EXT(1'b0)) u_cpu (
+// While it is negative the processor is in the wait state of the board: it is on time.
+assign late = owed[9] ? 5'd0 : ((|owed[8:5]) ? 5'd31 : owed[4:0]);
+
+m68k_cpu_dt_si #(.W(8), .RECOVERY(0), .RST_REG(1'b1), .SS_EXT(1'b0)) u_cpu (
 	.clk      (clk),
 	.reset    (reset),
-	.num      (clk_num),
+	.num      (gen_num),
 	.den      (clk_den),
 	.bus_cs   (dt_busy),
 	.bus_busy (dt_busy),
 	.pause_n  (pause_n),
-	.cen_o    (), .cenb_o(cenb),
+	.cen_o    (c_cen), .cenb_o(cenb),
 	.dtack_n_o(c_dtack_n),
-	.cen_raw_o(c_cen_raw), .cenb_raw_o(c_cenb_raw),
+	.cen_raw_o(), .cenb_raw_o(),
 	.cen_ext_i(1'b0), .cenb_ext_i(1'b0),
 	.gate_q_i (1'b0), .gate_raw_i(1'b0),
 	.ss_ovr_i (1'b0), .ss_word_i(16'd0),
@@ -137,9 +158,9 @@ m68k_cpu_dt_si #(.W(8), .RECOVERY(1), .RST_REG(1'b1), .SS_EXT(1'b0)) u_cpu (
 	.berr_n   (1'b1),
 	.halt_n   (1'b1),
 	.halted_n (),
-	.br_n     (1'b1),
-	.bg_n     (),
-	.bgack_n  (1'b1),
+	.br_n     (br_n),
+	.bg_n     (bg_n),
+	.bgack_n  (bgack_n),
 	.bus_tri  (),
 	.reset_o  (),
 	.dbg_pc   ()

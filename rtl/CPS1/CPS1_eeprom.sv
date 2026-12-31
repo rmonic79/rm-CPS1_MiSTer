@@ -20,7 +20,7 @@
 
 */
 
-/*  The serial EEPROM of the QSound boards: a 93C46 with 8-bit organisation, 128 bytes, as MAME's
+/*  The serial EEPROM of the QSound boards and of Pang! 3: a 93C46, 128 bytes, with 8-bit organisation, as MAME's
     src/devices/machine/eepromser.cpp and eeprom.cpp (Aaron Giles, BSD-3-Clause) model it (EEPROM_93C46_8BIT, no streaming):
       - after CS rises, a start bit (DI high at a rising CLK, only when the chip is ready), then 2 bits of opcode and 7 of address;
         opcode 0 takes the operation from the two top address bits: 0 lock, 1 write all, 2 erase all, 3 unlock;
@@ -30,7 +30,9 @@
       - while waiting for the start bit DO is the ready line: 0 for 1.75 ms after a write, 1 ms after an erase, 8 ms after
         the operations on all bytes; elsewhere DO is 1;
       - CS falling ends any command.
-    The 68000 writes DI, CLK and CS in one word ($F1C006: bits 0, 6, 7): DI is taken first, then the CLK edge, then the CS
+    With 16-bit organisation (org16, Pang! 3: EEPROM_93C46_16BIT) the address has 6 bits and the data 16, MSB first; the bytes
+    here are the words, high byte first. A write or an erase puts the high byte, and the low one a clock later (S_LOW).
+    The 68000 writes DI, CLK and CS in one word ($F1C006, $80017A in Pang! 3: bits 0, 6, 7): DI is taken first, then the CLK edge, then the CS
     edge, as MAME's port writes them.
 
     The settings: at every reset the 128 bytes are written from img_data, the image the program of the game expects with the
@@ -41,6 +43,7 @@ module CPS1_eeprom
 	input  wire        clk,
 	input  wire        reset,
 	input  wire        ce,             // the game runs (not in pause): the timers advance
+	input  wire        org16,          // 64 words of 16 bits instead of 128 bytes
 	// the 68000 port
 	input  wire        wr,             // a write of the low byte of $F1C006, high for the whole write
 	input  wire        di,
@@ -57,13 +60,13 @@ module CPS1_eeprom
 	output reg  [31:0] ss_rdata
 );
 
-	localparam [2:0] S_RESET = 3'd0, S_START = 3'd1, S_CMD = 3'd2, S_READ = 3'd3, S_DATA = 3'd4, S_DONE = 3'd5;
+	localparam [2:0] S_RESET = 3'd0, S_START = 3'd1, S_CMD = 3'd2, S_READ = 3'd3, S_DATA = 3'd4, S_DONE = 3'd5, S_LOW = 3'd6;
 
 	typedef struct packed {
 		logic        l_cs, l_sk, l_di;   // the lines, as last written
 		logic        sw_ph;              // sweep: 0 read the byte, 1 write it
 		logic        sweep_and;          // write all: AND with the byte (erase all: $FF)
-		logic  [7:0] sweep_d;            // the data of a write all
+		logic  [7:0] sweep_d;            // the data of a write all; of 16 bits, the high byte (the low one is in sh)
 		logic  [7:0] sweep;              // [7] a sweep over all the bytes runs; [6:0] the byte
 		logic [18:0] busy;               // clocks until ready
 		logic        locked;
@@ -103,28 +106,31 @@ module CPS1_eeprom
 	// ── a rising edge of CLK, MAME's handle_event; w*: a byte to write ──
 	typedef struct packed { r_t r; logic we; logic [6:0] wa; logic [7:0] wd; } e_t;
 
-	function automatic e_t ev_clk_rise(input e_t e0, input logic d, input logic [7:0] q);
+	function automatic e_t ev_clk_rise(input e_t e0, input logic d, input logic [7:0] q, input logic w16);
 		e_t e = e0;
+		logic [8:0] c;                   // the command as with 8-bit organisation: opcode, 7 bits of address
+		c = 9'd0;
 		case (e.r.st)
 			S_START: if (d && (e.r.busy == 19'd0)) begin e.r.st = S_CMD; e.r.nbits = 4'd0; e.r.cmd = 9'd0; end
 			S_CMD: begin
 				e.r.cmd   = {e.r.cmd[7:0], d};
 				e.r.nbits = e.r.nbits + 4'd1;
-				if (e.r.nbits == 4'd9) begin
+				if (e.r.nbits == (w16 ? 4'd8 : 4'd9)) begin
+					c = w16 ? {e.r.cmd[7:0], 1'b0} : e.r.cmd;
 					e.r.nbits = 4'd0;
-					e.r.op    = e.r.cmd[8:7];
-					e.r.addr  = e.r.cmd[6:0];
-					e.r.sop   = e.r.cmd[6:5];
-					case (e.r.cmd[8:7])
+					e.r.op    = c[8:7];
+					e.r.addr  = c[6:0];
+					e.r.sop   = c[6:5];
+					case (c[8:7])
 						2'd2: begin e.r.sh = 8'd0; e.r.st = S_READ; end                 // the dummy 0 goes out
 						2'd1: begin e.r.sh = 8'd0; e.r.st = S_DATA; end
 						2'd3: begin                                                      // erase
 							if (e.r.locked) e.r.st = S_RESET;
-							else begin e.we = 1'b1; e.wa = e.r.cmd[6:0]; e.wd = 8'hFF; e.r.busy = 19'd48000; e.r.st = S_DONE; end
+							else begin e.we = 1'b1; e.wa = c[6:0]; e.wd = 8'hFF; if (w16) e.r.sh = 8'hFF; e.r.busy = 19'd48000; e.r.st = w16 ? S_LOW : S_DONE; end
 						end
 						default: begin
 							e.r.addr = 7'd0;
-							case (e.r.cmd[6:5])
+							case (c[6:5])
 								2'd0: begin e.r.locked = 1'b1; e.r.st = S_RESET; end
 								2'd3: begin e.r.locked = 1'b0; e.r.st = S_RESET; end
 								2'd1: begin e.r.sh = 8'd0; e.r.st = S_DATA; end            // write all: its data
@@ -142,19 +148,23 @@ module CPS1_eeprom
 			end
 			S_READ: begin
 				// the first rising edge loads the byte, the next ones shift: 1s come in (no streaming)
-				if (e.r.nbits == 4'd0) e.r.sh = q;
-				else                   e.r.sh = {e.r.sh[6:0], 1'b1};
+				// (of 16 bits, the ninth loads the low byte)
+				if ((e.r.nbits == 4'd0) || (w16 && (e.r.nbits == 4'd8))) e.r.sh = q;
+				else                                                    e.r.sh = {e.r.sh[6:0], 1'b1};
+				if (w16) e.r.addr[0] = 1'b1;
 				if (e.r.nbits != 4'd15) e.r.nbits = e.r.nbits + 4'd1;
 			end
 			S_DATA: begin
 				e.r.sh    = {e.r.sh[6:0], d};
 				e.r.nbits = e.r.nbits + 4'd1;
-				if (e.r.nbits == 4'd8) begin
+				if (w16 && (e.r.nbits == 4'd8)) e.r.sweep_d = e.r.sh;                      // the high byte waits for the low one
+				else if (e.r.nbits == (w16 ? 4'd0 : 4'd8)) begin
 					if (e.r.locked) e.r.st = S_RESET;
 					else if (e.r.op == 2'd1) begin
-						e.we = 1'b1; e.wa = e.r.addr; e.wd = e.r.sh; e.r.busy = 19'd84000; e.r.st = S_DONE;
+						e.we = 1'b1; e.wa = e.r.addr; e.wd = w16 ? e.r.sweep_d : e.r.sh; e.r.busy = 19'd84000; e.r.st = w16 ? S_LOW : S_DONE;
 					end else begin                                                       // write all
-						e.r.sweep = 8'h80; e.r.sweep_d = e.r.sh; e.r.sweep_and = 1'b1; e.r.sw_ph = 1'b0;
+						if (!w16) e.r.sweep_d = e.r.sh;
+						e.r.sweep = 8'h80; e.r.sweep_and = 1'b1; e.r.sw_ph = 1'b0;
 						e.r.busy = 19'd384000; e.r.st = S_DONE;
 					end
 				end
@@ -202,14 +212,18 @@ module CPS1_eeprom
 				if (e.r.sweep[7]) begin
 					if (!e.r.sw_ph) e.r.sw_ph = 1'b1;
 					else begin
-						e.we = 1'b1; e.wa = e.r.sweep[6:0]; e.wd = e.r.sweep_and ? (mem_q & e.r.sweep_d) : 8'hFF;
+						e.we = 1'b1; e.wa = e.r.sweep[6:0]; e.wd = e.r.sweep_and ? (mem_q & ((org16 & e.r.sweep[0]) ? e.r.sh : e.r.sweep_d)) : 8'hFF;
 						e.r.sw_ph = 1'b0;
 						e.r.sweep = (e.r.sweep[6:0] == 7'h7F) ? 8'd0 : e.r.sweep + 8'd1;
 					end
 				end
+				// the low byte of a write or of an erase of 16 bits
+				if (e.r.st == S_LOW) begin
+					e.we = 1'b1; e.wa = {e.r.addr[6:1], 1'b1}; e.wd = e.r.sh; e.r.st = S_DONE;
+				end
 				// a write of the 68000: DI, then the CLK edge, then the CS edge
 				if (wr) begin
-					if (sk && !e.r.l_sk) e = ev_clk_rise(e, di, mem_q);
+					if (sk && !e.r.l_sk) e = ev_clk_rise(e, di, mem_q, org16);
 					if (cs && !e.r.l_cs && (e.r.st == S_RESET)) e.r.st = S_START;
 					if (!cs && e.r.l_cs) e.r.st = S_RESET;
 					e.r.l_di = di; e.r.l_sk = sk; e.r.l_cs = cs;

@@ -258,19 +258,21 @@ localparam CONF_STR = {
 	"H1H2H3P1O[24],CRT Rotate Camera,Fixed,Follow;",
 	"H1H2H3P1O[31:25],CRT Rotate Cut Pos,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,+16,+17,+18,+19,+20,+21,+22,+23,+24,+25,+26,+27,+28,+29,+30,+31,+32,+33,+34,+35,+36,-36,-35,-34,-33,-32,-31,-30,-29,-28,-27,-26,-25,-24,-23,-22,-21,-20,-19,-18,-17,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"-;",
+	"H6O[34:32],Spinner Speed,100%,200%,400%,25%,50%;",
 	"DIP;",
 	"-;",
 	"P3,Audio;",
 	"H4P3O[88:86],FM volume,100%,12%,25%,50%,75%,150%,200%,Mute;",
 	"H4P3O[91:89],OKI ADPCM volume,100%,12%,25%,50%,75%,150%,200%,Mute;",
+	"H4P3O[36:35],ADPCM filter,New board,Old board,Off;",
 	"H5P3O[94:92],QSound volume,100%,12%,25%,50%,75%,150%,200%,Mute;",
 	"-;",
+	"T[37],Service;",
 	"T[0],Reset;",
 	"R[0],Reset and close OSD;",
 	"-;",
-	// J1: bits 4..9 = buttons 1..6, 10 = Start, 11 = Coin, 12 = Pause, 13 = Service, 14 = Test. The names per game come from the MRA
-	// (<buttons names=...>).
-	"J1,Button 1,Button 2,Button 3,Button 4,Button 5,Button 6,Start,Coin,Pause,Service,Test;",
+	// J1: bits 4..9 = buttons 1..6, 10 = Start, 11 = Coin, 12 = Pause. The names per game come from the MRA (<buttons names=...>).
+	"J1,Button 1,Button 2,Button 3,Button 4,Button 5,Button 6,Start,Coin,Pause;",
 	"jn,A,B,X,Y,L,R,Start,Select,;",
 	"V,v",`BUILD_DATE
 };
@@ -280,6 +282,7 @@ wire  [1:0] buttons;
 wire [127:0] status;
 wire [10:0] ps2_key;
 wire [31:0] joy0, joy1, joy2, joy3;
+wire  [8:0] spinner_0, spinner_1;     // [8] changes at every move, [7:0] the counts, signed
 wire  [4:0] ss_slot;                  // savestate slot and commands (savestate_ui, below)
 wire        ss_save_t, ss_load_t;
 wire        ioctl_download;
@@ -296,6 +299,10 @@ wire          cpu_12mhz;
 wire    [1:0] extra_inputs;
 wire          quiz_inputs;
 wire          wheel_inputs;
+wire          dial_inputs;
+wire          cpsb_high;
+wire          pang3;
+wire          ganbare;
 wire          g_tate;     // vertical game
 
 // HDMI rotation, for the vertical games only (the entries are hidden otherwise, H2): screen_rotate writes the
@@ -326,12 +333,14 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
 	.forced_scandoubler(forced_scandoubler),
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({10'd0, ~xcfg[0], xcfg[0], ~crt_rot_cut, ~g_tate, ~status[101], 1'b0}),   // H1: CRT Adjust off; H2: horizontal game; H3: no cut; H4: QSound board; H5: YM2151 board
+	.status_menumask({9'd0, ~dial_inputs, ~xcfg[0], xcfg[0], ~crt_rot_cut, ~g_tate, ~status[101], 1'b0}),   // H1: CRT Adjust off; H2: horizontal game; H3: no cut; H4: QSound board; H5: YM2151 board; H6: no dials
 	.ps2_key(ps2_key),
 	.joystick_0(joy0),
 	.joystick_1(joy1),
 	.joystick_2(joy2),
 	.joystick_3(joy3),
+	.spinner_0(spinner_0),
+	.spinner_1(spinner_1),
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
 	.ioctl_wr(ioctl_wr),
@@ -344,20 +353,26 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
 CPS1_config u_config (
 	.clk(clk_sys),
 	.ioctl_wr(ioctl_wr), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
-	.cfg(cfg), .xcfg(xcfg), .cpu_12mhz(cpu_12mhz), .extra_inputs(extra_inputs), .quiz_inputs(quiz_inputs), .wheel_inputs(wheel_inputs), .tate(g_tate)
+	.cfg(cfg), .xcfg(xcfg), .cpu_12mhz(cpu_12mhz), .extra_inputs(extra_inputs), .quiz_inputs(quiz_inputs), .wheel_inputs(wheel_inputs),
+	.dial_inputs(dial_inputs), .cpsb_high(cpsb_high), .pang3(pang3), .ganbare(ganbare), .tate(g_tate)
 );
 
 // --- Inputs of the board, active low ---
-// MiSTer joystick bits: 0 right, 1 left, 2 down, 3 up, 4..9 buttons 1..6, 10 Start, 11 Coin, 13 Service, 14 Test.
+// MiSTer joystick bits: 0 right, 1 left, 2 down, 3 up, 4..9 buttons 1..6, 10 Start, 11 Coin.
 // Players 1 and 2 ($800000): low byte player 1, high byte player 2; bits 0..3 right, left, down, up,
 // bits 4..6 buttons 1..3, bit 7 not connected; on the Slam Masters boards (xcfg[3]) bits 7 and 15 are button 3 of
 // players 3 and 4, on the quiz boards button 4 of players 1 and 2; on Magical Pumpkin bits 0 and 1 are the two lines of
-// the encoder of the steering wheel (Gray code, not inverted).
+// the encoder of the steering wheel (Gray code, not inverted); in Forgotten Worlds buttons 2 and 3 turn the dial and do not
+// reach the port.
 reg   [1:0] wheel = 2'd0;
 wire  [1:0] p1_lr = wheel_inputs ? ~{wheel[1], ^wheel} : joy0[1:0];
-wire [15:0] in1 = ~{(joy3[6] & xcfg[3]) | (joy1[7] & quiz_inputs), joy1[6:0], (joy2[6] & xcfg[3]) | (joy0[7] & quiz_inputs), joy0[6:2], p1_lr};
-// System ($800018): bit 0 coin 1, bit 1 coin 2, bit 2 service, bit 4 start 1, bit 5 start 2, bit 6 test
-wire  [7:0] in0 = ~{1'b0, joy0[14] | joy1[14], joy1[10], joy0[10], 1'b0, joy0[13] | joy1[13], joy1[11], joy0[11]};
+wire  [1:0] btn23 = {2{~dial_inputs}};
+wire [15:0] in1 = ~{(joy3[6] & xcfg[3]) | (joy1[7] & quiz_inputs), joy1[6:5] & btn23, joy1[4:0],
+                    (joy2[6] & xcfg[3]) | (joy0[7] & quiz_inputs), joy0[6:5] & btn23, joy0[4:2], p1_lr};
+// System ($800018): bit 0 coin 1, bit 1 coin 2, bit 2 service credit (not used), bit 4 start 1, bit 5 start 2, bit 6 the test
+// switch, which opens the service menu of the game: from the OSD, not from a button (service, below)
+wire        service;
+wire  [7:0] in0 = ~{1'b0, service, joy1[10], joy0[10], 1'b0, 1'b0, joy1[11], joy0[11]};
 // Extra ports of the CPS-B, by game: buttons 4..6 of players 1 (bits 0..2) and 2 (bits 4..6); or players 3 and
 // 4, one port each (bits 0..3 the directions, 4..5 buttons 1..2, 6 coin, 7 start)
 wire  [7:0] in_p3 = ~{joy2[10], joy2[11], joy2[5:0]};
@@ -568,16 +583,49 @@ sdram_bridge bridge
 wire [9:0]  render_x;
 wire [8:0]  render_y;
 wire n_vblank;
-// The steering wheel: one step of the encoder per frame while left or right is held (as MAME with a digital control); the
-// program measures its speed over four frames, 4 the most.
-reg  wheel_vb;
+wire       ce_pix;
+wire [9:0] timing_hpos, timing_vpos;     // the raster (CPS1_video_timing, below)
+// The dials of Forgotten Worlds move at line 192 of the picture: the program reads them in the vertical blank.
+wire [11:0] dial_x, dial_y;
+wire  [1:0] dial_clear;
+reg         dial_line = 1'b0;
+always @(posedge clk_sys) dial_line <= (render_y == 9'd192);
+CPS1_dials u_dials (
+	.clk(clk_sys), .reset(reset), .run(dial_inputs & ~pause), .tick((render_y == 9'd192) & ~dial_line), .speed(status[34:32]),
+	.spinner_0(spinner_0), .spinner_1(spinner_1), .left({joy1[5], joy0[5]}), .right({joy1[6], joy0[6]}),
+	.clear(dial_clear), .x(dial_x), .y(dial_y)
+);
+
+// The steering wheel: one step of the encoder per frame while left or right is held (as MAME with a digital control), or while
+// the spinner turns; the program measures its speed over four frames, 4 the most.
+reg        wheel_vb, wheel_t = 1'b0;
+reg  [1:0] wheel_mv = 2'd0;     // the spinner moved in this frame: [0] right, [1] left
 always @(posedge clk_sys) begin
 	wheel_vb <= n_vblank;
-	if (n_vblank & ~wheel_vb) wheel <= wheel + {1'b0, joy0[0]} - {1'b0, joy0[1]};
+	wheel_t <= spinner_0[8];
+	if (n_vblank & ~wheel_vb) begin
+		wheel    <= wheel + {1'b0, joy0[0] | wheel_mv[0]} - {1'b0, joy0[1] | wheel_mv[1]};
+		wheel_mv <= 2'd0;
+	end
+	if ((spinner_0[8] != wheel_t) & (spinner_0[7:0] != 8'd0)) wheel_mv <= {spinner_0[7], ~spinner_0[7]};
 end
+
+// The Service entry of the OSD closes the test switch of the board for eight frames. The entry flips its bit (T), so every
+// change of the bit counts.
+reg  [3:0] service_cnt = 4'd0;
+reg        service_d, service_vb;
+always @(posedge clk_sys) begin
+	service_d  <= status[37];
+	service_vb <= n_vblank;
+	if (reset)                                                        service_cnt <= 4'd0;
+	else if (status[37] != service_d)                                 service_cnt <= 4'd8;
+	else if ((service_cnt != 4'd0) & n_vblank & ~service_vb & ~pause) service_cnt <= service_cnt - 4'd1;
+end
+assign service = (service_cnt != 4'd0);
 
 // between the game and the video
 wire [511:0] cpsa_regs, cpsb_regs;
+wire         raster_irq;
 wire         cpsa_wr;
 wire   [4:0] cps_wr_reg;
 wire         vram_writing, vram_go, vram_we, vram_done;
@@ -608,6 +656,8 @@ CPS1_main_top game
 	.xcfg(xcfg),
 	.cpu_12mhz(cpu_12mhz),
 	.in1(in1), .in0(in0), .in2(in2), .in3(in3),
+	.dial_inputs(dial_inputs), .dial_x(dial_x), .dial_y(dial_y), .dial_clear(dial_clear), .cpsb_high(cpsb_high),
+	.pang3(pang3), .ganbare(ganbare), .raster_irq(raster_irq),
 	.dsw(dip_sw),
 
 	.main_rom_rdata(game_main_data),
@@ -616,6 +666,7 @@ CPS1_main_top game
 	.main_rom_req(game_main_req),
 
 	.vblank_in(n_vblank),
+	.ce_pix(ce_pix), .hpos(timing_hpos), .vpos(timing_vpos),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_wr(ioctl_wr),
@@ -638,6 +689,7 @@ CPS1_main_top game
 	.fm_vol_q44(fm_vol_q44),
 	.oki_vol_q44(oki_vol_q44),
 	.qs_vol_q44(qs_vol_q44),
+	.oki_board(status[36:35]),
 	.audio_l(game_audio_l),
 	.audio_r(game_audio_r),
 
@@ -679,15 +731,23 @@ savestate_ui #(.INFO_TIMEOUT_BITS(25)) u_ss_ui (
 
 // Raster: pixel clock 8 MHz = clk_sys / 6, 512 x 262 (59.637 Hz) or, as an option, 512 x 260 (60.096 Hz),
 // 384 x 224 visible.
-wire ce_pix;
 wire n_hblank, HSync, VSync, video_de;
 // With the CRT Rotate the raster is the same and only the window changes.
 wire rot_hb, rot_vb, rot_f1, rot_half_vs, rot_cut_on;
 wire [7:0] rot_x, rot_y;
 wire HBlank = rot_act ? rot_hb : n_hblank;
 wire VBlank = rot_act ? rot_vb : n_vblank;
-wire [9:0] timing_hpos;
-wire [9:0] timing_vpos;
+// The raster interrupt of the CPS-B-21, for Ganbare! Marine Kun (MAME's raster_scanline): registers $10 and $12 are the lines it
+// comes at, counted from 16 before the first visible one, $0E the place in the line, in units of two pixels of its bits 8-1,
+// from 64 pixels before the first visible one. The game uses it once a frame, for its coin and medal logic. 0, the value at
+// power on, is no line; the counters cannot be read (the game does not).
+wire [9:0] ras_line = (timing_vpos >= 10'd10) ? (timing_vpos - 10'd10) : (timing_vpos + 10'd252);
+wire       ras_hit  = ((cpsb_regs[16*8 +: 9] != 9'd0) & (ras_line == {1'b0, cpsb_regs[16*8 +: 9]}))
+                    | ((cpsb_regs[16*9 +: 9] != 9'd0) & (ras_line == {1'b0, cpsb_regs[16*9 +: 9]}));
+wire       ras_at   = ras_hit & (timing_hpos == (10'd36 + {1'b0, cpsb_regs[16*7 + 1 +: 8], 1'b0}));
+reg        ras_at_d = 1'b0;
+always @(posedge clk_sys) ras_at_d <= ras_at;
+assign     raster_irq = ras_at & ~ras_at_d;
 
 CPS1_video_timing u_video_timing (
 	.clk        (clk_sys),
@@ -728,17 +788,25 @@ assign CLK_VIDEO = clk_sys;
 assign CE_PIXEL  = ce_pix;
 
 // Pause overlay: dim video + logo + SUPPORTERS + patron scroll.
-// Its layout is 320 x 224. The picture is 384 wide: the layout is centred, 32 pixels in; outside it a position
-// outside every box. In a vertical game it is turned as the game (top of the game = right side of the raster):
-// its x runs along the lines, centred in the 224 of the turned picture, its y against the pixels, centred in
-// the 384. It stays so with and without the HDMI rotation, which turns game and overlay together.
+// Its layout is 320 x 224, for square pixels. Those of the picture are not: 384 in a line on a 4:3 screen, 0.78 as wide as
+// they are tall. So along the line the layout is drawn a quarter longer, five pixels for four of its own (pixel p shows
+// (4p + 2) / 5 = p - (p + 2) / 5): 400 for 320, centred, its empty ends out of the picture. Outside it a position outside
+// every box. In a vertical game it is turned as the game (top of the game = right side of the raster): its x runs down the
+// lines, centred in the 224 of the turned picture, its y against the pixels, 280 for 224, centred in the 384. It stays so
+// with and without the HDMI rotation, which turns game and overlay together.
 // With the CRT Rotate the picture comes out already right side up, 224 x 240: the overlay is drawn straight, centred.
 wire [7:0] av_r, av_g, av_b;
-wire [9:0] tate_y  = 10'd303 - render_x;                       // 383 - x - 80
-wire       ovl_in  = rot_act ? video_on : g_tate ? (tate_y < 10'd224) : ((render_x >= 10'd32) && (render_x < 10'd352));
-wire [9:0] ovl_x10 = rot_act ? ({2'b00, rot_x} + 10'd48) : g_tate ? ({1'b0, render_y} + 10'd48) : (render_x - 10'd32);
-wire [8:0] ovl_x   = ovl_in ? ovl_x10[8:0] : 9'd400;
-wire [8:0] ovl_y   = rot_act ? ({1'b0, rot_y} - 9'd8) : g_tate ? tate_y[8:0] : render_y;
+wire [9:0]  ovl_p  = g_tate ? (10'd331 - render_x) : (render_x + 10'd8);     // 383 - x - 52; x + (400 - 384) / 2
+wire [19:0] ovl_p5 = {10'd0, ovl_p + 10'd2} * 20'd205;                       // / 1024: a fifth, exact up to 500
+reg  [9:0]  ovl_s;                                                           // along the line, in the layout
+reg         ovl_in;
+always @(posedge clk_sys) begin
+	ovl_s  <= ovl_p - ovl_p5[19:10];
+	ovl_in <= g_tate ? (ovl_p < 10'd280) : (render_x < 10'd384);
+end
+wire [9:0] ovl_x10 = rot_act ? ({2'b00, rot_x} + 10'd48) : g_tate ? ({1'b0, render_y} + 10'd48) : ovl_s;
+wire [8:0] ovl_x   = (rot_act ? video_on : ovl_in) ? ovl_x10[8:0] : 9'd400;
+wire [8:0] ovl_y   = rot_act ? ({1'b0, rot_y} - 9'd8) : g_tate ? ovl_s[8:0] : render_y;
 pause_overlay u_pause_ovl (
 	.clk       (clk_sys),
 	.pause     (pause),

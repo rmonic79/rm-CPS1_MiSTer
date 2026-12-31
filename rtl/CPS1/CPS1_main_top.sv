@@ -40,6 +40,13 @@ module CPS1_main_top
 	input  wire    [7:0] in0,          // coins, start buttons, service, test
 	input  wire    [7:0] in2,          // extra port 2
 	input  wire    [7:0] in3,          // extra port 3
+	input  wire          dial_inputs,  // the two dials of Forgotten Worlds (CPS1_dials)
+	input  wire   [11:0] dial_x, dial_y,
+	output wire    [1:0] dial_clear,
+	input  wire          cpsb_high,    // the CPS-B registers at $8001C0
+	input  wire          pang3,        // the board of Pang! 3
+	input  wire          ganbare,      // the board of Ganbare! Marine Kun
+	input  wire          raster_irq,   // its raster interrupt: one clock
 	input  wire   [23:0] dsw,          // DIP switch banks A, B, C
 	// program ROM (SDRAM, through the cache)
 	input  wire   [15:0] main_rom_rdata,
@@ -48,6 +55,10 @@ module CPS1_main_top
 	output wire          main_rom_req,
 	// vertical blank of the raster: its start is the interrupt of the board
 	input  wire          vblank_in,
+	// the raster: the CPS-A takes the bus of the 68000 on its lines (CPS1_bus_request)
+	input  wire          ce_pix,
+	input  wire    [9:0] hpos,
+	input  wire    [9:0] vpos,
 	// ROM download (the Z80 program goes to the sound board)
 	input  wire          ioctl_download,
 	input  wire          ioctl_wr,
@@ -91,6 +102,7 @@ module CPS1_main_top
 	input  wire    [5:0] fm_vol_q44,
 	input  wire    [5:0] oki_vol_q44,
 	input  wire    [5:0] qs_vol_q44,
+	input  wire    [1:0] oki_board,
 	output wire signed [15:0] audio_l,
 	output wire signed [15:0] audio_r,
 	// Savestate: commands from savestate_ui, the slot, and the DDR3 that holds the slots
@@ -177,6 +189,11 @@ wire [12:0] q_ram_addr;
 wire        q_ram_we;
 wire  [7:0] q_ram_q;
 wire        eep_wr, eep_do;
+wire        q_access, q_ready, q_busreq_n, q_busack_n;
+CPS1_qsound_bus u_qsound_bus (
+	.clk(clk), .reset(reset), .paused(paused_safe),
+	.access(q_access), .ready(q_ready), .busreq_n(q_busreq_n), .busack_n(q_busack_n)
+);
 
 CPS1_audio #(
 	.SS_IDX_ZRAM (SS_IDX_ZRAM),
@@ -196,7 +213,7 @@ CPS1_audio #(
 	.oki_rom_addr(oki_rom_addr),
 	.oki_rom_data(oki_rom_data),
 	.oki_rom_ok(oki_rom_ok),
-	.qsound(qsound),
+	.qsound(qsound), .busreq_n(q_busreq_n), .busack_n(q_busack_n),
 	.kb_swap_key1(xcfg[8*1 +: 32]), .kb_swap_key2(xcfg[8*5 +: 32]), .kb_addr_key(xcfg[8*9 +: 16]), .kb_xor_key(xcfg[8*11 +: 8]),
 	.qs_rom_req(qs_rom_req), .qs_rom_addr(qs_rom_addr), .qs_rom_valid(qs_rom_valid), .qs_rom_data(qs_rom_data),
 	.m68_rom_addr(q_rom_addr), .m68_rom_q(q_rom_q),
@@ -204,6 +221,7 @@ CPS1_audio #(
 	.fm_vol_q44(fm_vol_q44),
 	.oki_vol_q44(oki_vol_q44),
 	.qs_vol_q44(qs_vol_q44),
+	.oki_board(oki_board),
 	.audio_l(audio_l), .audio_r(audio_r),
 	.ss_zram(ssb[SS_IDX_ZRAM]),
 	.ss_amisc(ssb[SS_IDX_AMISC]),
@@ -229,24 +247,33 @@ wire [15:0] cpu_din;
 wire        cpu_cs;
 wire        cpu_busy;
 wire        cpu_iack;
+wire        cpu_own_wait;
 
 // Interrupt: level 2 at the start of the vertical blank, held until its acknowledge (autovector). Only the
 // acknowledge of level 2 clears it (the level is on A3..A1 of the acknowledge cycle), so the level 7 of the
 // savestate does not lose a pending interrupt.
+// Ganbare! Marine Kun has the raster interrupt too, on IPL2: level 4, or 6 together with the vertical blank; the acknowledge of
+// any of them clears both (MAME's irqack_r).
 localparam [2:0] IRQ_LVL = 3'd2;
 reg  vblank_prev;
 reg  main_irq_pending;
+reg  ras_irq_pending;
 always @(posedge clk) begin
 	if (reset) begin
 		vblank_prev      <= 1'b0;
 		main_irq_pending <= 1'b0;
+		ras_irq_pending  <= 1'b0;
 	end else begin
 		vblank_prev <= vblank_in;
 		if (vblank_in && !vblank_prev)              main_irq_pending <= 1'b1;
-		if (cpu_iack && (cpu_addr[3:1] == IRQ_LVL)) main_irq_pending <= 1'b0;
+		if (raster_irq & ganbare)                   ras_irq_pending  <= 1'b1;
+		if (cpu_iack && ((cpu_addr[3:1] == IRQ_LVL) || (ganbare && (cpu_addr[3:1] != 3'd7)))) begin
+			main_irq_pending <= 1'b0;
+			ras_irq_pending  <= 1'b0;
+		end
 	end
 end
-wire [2:0] ipl_n = main_irq_pending ? ~IRQ_LVL : 3'b111;
+wire [2:0] ipl_n = ~({3{main_irq_pending}} & IRQ_LVL) & ~{ras_irq_pending, 2'b00};
 
 // Savestate of the 68000: m68k_ss_seq (below) replaces the read data and the IPL of the CPU and drives its pause
 // and reset; here the multiplexers.
@@ -263,9 +290,15 @@ CPS1_cpu_node u_cpu (
 	.clk_num(clk_num),
 	.clk_den(clk_den),
 	.ipl_n(ss68_i7 ? 3'b000 : (ss68_hide ? 3'b111 : ipl_n)),
+	.br_n(cpu_br_n),
+	.bgack_n(cpu_bgack_n),
+	.bg_n(cpu_bg_n),
+	.slip(cpu_slip),
+	.late(cpu_late),
 	.bus_din(ss68_ovr ? (ss68_ssp ? ss68_sec_word : ss68_word) : cpu_din),
 	.bus_cs(cpu_cs),
 	.bus_busy(cpu_busy),
+	.bus_own_wait(cpu_own_wait),
 	.bus_addr(cpu_addr),
 	.bus_asn(cpu_asn),
 	.bus_rnw(cpu_rnw),
@@ -276,6 +309,19 @@ CPS1_cpu_node u_cpu (
 	.cenb(main_cenb)
 );
 
+// ─── The bus of the 68000 taken by the CPS-A ─────────────────────────────────
+wire cpu_br_n, cpu_bgack_n, cpu_bg_n;
+wire [4:0] cpu_late;
+wire       cpu_slip;
+CPS1_bus_request u_bus_request (
+	.clk(clk), .reset(reset), .run(~paused_safe),
+	.ce_pix(ce_pix), .hpos(hpos), .vpos(vpos),
+	.layers(cpsa_regs[16*17 +: 4]),
+	.pal_wr(cpsa_we & (cps_reg == 5'd5)), .pal_one(cpsa_regs[16*5]),
+	.cpu_as_n(cpu_asn), .cpu_bg_n(cpu_bg_n), .cpu_cenb(main_cenb), .cpu_late(cpu_late),
+	.br_n(cpu_br_n), .bgack_n(cpu_bgack_n), .cpu_slip(cpu_slip)
+);
+
 // ─── Memory map ──────────────────────────────────────────────────────────────
 wire [15:0] ram_rdata;
 wire        ram_we;
@@ -284,9 +330,21 @@ wire        vram_busy, vram_rd, vram_wr;
 wire [16:0] mem_addr;
 wire [15:0] mem_wdata;
 wire  [1:0] mem_be;
-wire        cpsa_we, cpsb_we;
+wire        cpsa_we, cpsb_we, coin_we;
 wire  [4:0] cps_reg;
 reg  [15:0] cpsb_rdata;
+
+// The hopper of Ganbare! Marine Kun, the box that pays the medals: while its motor runs a medal goes by the sensor every ten
+// frames, and closes it for four. The program counts them, and stops the motor by itself; without them it gives up in half a
+// second, with HOPPER JAM ERROR, and stays there. The motor is kept in the last CPS-A register, which no game uses, so the
+// savestates have it.
+wire      hopper_on = ganbare & cpsa_regs[16*31];
+reg [3:0] hopper_cnt;
+wire      hopper_n  = (hopper_cnt < 4'd6);
+always @(posedge clk) begin
+	if (reset)                                          hopper_cnt <= 4'd0;
+	else if (vblank_in && !vblank_prev && !paused_safe) hopper_cnt <= (!hopper_on || (hopper_cnt == 4'd9)) ? 4'd0 : hopper_cnt + 4'd1;
+end
 
 CPS1_maincpu_map u_map (
 	.clk            (clk),
@@ -301,8 +359,17 @@ CPS1_maincpu_map u_map (
 	.bus_cs         (cpu_cs),
 	.bus_busy       (cpu_busy),
 	.in1            (in1),
-	.in0            (in0),
+	.in0            ({in0[7] & hopper_n, in0[6:0]}),
 	.dsw            (dsw),
+	.dial_inputs    (dial_inputs),
+	.dial_x         (dial_x),
+	.dial_y         (dial_y),
+	.dial_clear     (dial_clear),
+	.cpsb_high      (cpsb_high),
+	.pang3          (pang3),
+	.ganbare        (ganbare),
+	.rtc_we         (rtc_we),
+	.rtc_q          (rtc_q),
 	.main_rom_rdata (main_rom_rdata),
 	.main_rom_ready (main_rom_ready),
 	.main_rom_addr  (main_rom_addr),
@@ -313,6 +380,7 @@ CPS1_maincpu_map u_map (
 	.vram_busy      (vram_busy),
 	.vram_rd        (vram_rd),
 	.vram_wr        (vram_wr),
+	.coin_we        (coin_we),
 	.mem_addr       (mem_addr),
 	.mem_wdata      (mem_wdata),
 	.mem_be         (mem_be),
@@ -330,12 +398,22 @@ CPS1_maincpu_map u_map (
 	.q_rom_q        (q_rom_q),
 	.q_ram_addr     (q_ram_addr),
 	.q_ram_we       (q_ram_we),
+	.q_access       (q_access),
+	.q_ready        (q_ready),
+	.tick_4m        (ce_pix & ~hpos[0]),
+	.tick_4m_b      (ce_pix &  hpos[0]),
+	.bus_own_wait   (cpu_own_wait),
 	.q_ram_q        (q_ram_q),
 	.eep_wr         (eep_wr),
 	.eep_do         (eep_do)
 );
 
-// ─── EEPROM of the QSound boards ─────────────────────────────────────────────
+// ─── Clock of Ganbare! Marine Kun ────────────────────────────────────────────
+wire       rtc_we;
+wire [7:0] rtc_q;
+CPS1_m48t35 u_rtc (.clk(clk), .addr(mem_addr[2:0]), .we(rtc_we), .wdata(mem_wdata[7:0]), .rdata(rtc_q));
+
+// ─── EEPROM of the QSound boards and of Pang! 3 ──────────────────────────────
 // At every reset it gets the image the program of the game expects, with the settings of the OSD (the DIP switches of
 // the MRA) in it: CPS1_eeprom_img, from the block the program keeps (its family and address: CPS1_config, bytes 284-287).
 wire  [6:0] eep_img_addr;
@@ -348,7 +426,7 @@ CPS1_eeprom_img u_eep_img (
 	.xcfg(xcfg), .dsw(dsw), .addr(eep_img_addr), .data(eep_img_data)
 );
 CPS1_eeprom u_eeprom (
-	.clk(clk), .reset(reset), .ce(~paused_safe),
+	.clk(clk), .reset(reset), .ce(~paused_safe), .org16(pang3),
 	.wr(eep_wr), .di(mem_wdata[0]), .sk(mem_wdata[6]), .cs(mem_wdata[7]), .dout(eep_do),
 	.img_addr(eep_img_addr), .img_data(eep_img_data),
 	.ss_addr(eep_ss_addr), .ss_wdata(eep_ss_wdata), .ss_we(eep_ss_we), .ss_rdata(eep_ss_rdata)
@@ -439,6 +517,7 @@ always @(posedge clk) begin
 		if (cpsa_we & mem_be[0]) cpsa[cps_reg][7:0]  <= mem_wdata[7:0];
 		if (cpsb_we & mem_be[1]) cpsb[cps_reg][15:8] <= mem_wdata[15:8];
 		if (cpsb_we & mem_be[0]) cpsb[cps_reg][7:0]  <= mem_wdata[7:0];
+		if (coin_we & ganbare)   cpsa[31][0]         <= mem_wdata[11];    // the motor of the hopper
 	end
 end
 genvar gr;
